@@ -74,7 +74,13 @@ import { VaultFile } from '../../models/vault.models';
           @for (photo of filtered(); track photo.id) {
             <div class="photo-card" (click)="openPhoto(photo)">
               <div class="photo-thumb">
-                <img [src]="getSrc(photo) || photo.downloadUrl" [alt]="photo.fileName" loading="lazy" />
+                @if (getSrc(photo); as src) {
+                  <img [src]="src" [alt]="photo.fileName" loading="lazy" />
+                } @else {
+                  <div class="photo-placeholder" aria-label="Loading photo thumbnail">
+                    <mat-icon>hourglass_top</mat-icon>
+                  </div>
+                }
                 <div class="photo-overlay">
                   <div class="overlay-actions">
                     <button (click)="downloadFile(photo, $event)">
@@ -102,7 +108,13 @@ import { VaultFile } from '../../models/vault.models';
             <button class="lightbox-close" (click)="activePhoto.set(null)">
               <mat-icon>close</mat-icon>
             </button>
-            <img [src]="getSrc(activePhoto()!) || activePhoto()!.downloadUrl" [alt]="activePhoto()!.fileName" />
+            @if (getSrc(activePhoto()!); as src) {
+              <img [src]="src" [alt]="activePhoto()!.fileName" />
+            } @else {
+              <div class="photo-placeholder lightbox-placeholder" aria-label="Loading photo">
+                <mat-icon>hourglass_top</mat-icon>
+              </div>
+            }
             <div class="lightbox-info">
               <span>{{ activePhoto()!.fileName }}</span>
               <span>{{ storage.formatBytes(activePhoto()!.fileSize) }}</span>
@@ -163,6 +175,8 @@ import { VaultFile } from '../../models/vault.models';
     .photo-card:hover { transform: translateY(-4px); box-shadow: 0 12px 40px rgba(0,0,0,0.3); }
     .photo-thumb { position: relative; aspect-ratio: 1; overflow: hidden; }
     .photo-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.3s; }
+    .photo-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(99,102,241,0.12); color: var(--text-muted); }
+    .photo-placeholder mat-icon { font-size: 32px; width: 32px; height: 32px; }
     .photo-card:hover .photo-thumb img { transform: scale(1.05); }
     .photo-overlay {
       position: absolute; inset: 0; background: rgba(0,0,0,0.5);
@@ -197,6 +211,7 @@ import { VaultFile } from '../../models/vault.models';
       display: flex; flex-direction: column; align-items: center;
     }
     .lightbox-content img { max-width: 80vw; max-height: 75vh; object-fit: contain; border-radius: 12px; }
+    .lightbox-placeholder { width: min(80vw, 640px); height: min(75vh, 640px); border-radius: 12px; }
     .lightbox-close {
       position: absolute; top: -50px; right: 0; width: 40px; height: 40px;
       border-radius: 50%; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.2);
@@ -310,8 +325,10 @@ export class GalleryComponent {
   // Preview cache
   private previewCache = new Map<string, string>();
   private fetching = new Set<string>();
+  private previewVersion = signal(0);
 
   getSrc(photo: VaultFile): string {
+    this.previewVersion();
     if (!photo.downloadUrl) return '';
     if (!photo.downloadUrl.startsWith('local:')) return photo.downloadUrl;
     const id = photo.downloadUrl.replace('local:', '');
@@ -322,8 +339,10 @@ export class GalleryComponent {
       const url = URL.createObjectURL(blob);
       this.previewCache.set(id, url);
       this.fetching.delete(id);
+      this.previewVersion.update((version) => version + 1);
     }).catch(() => {
       this.fetching.delete(id);
+      this.previewVersion.update((version) => version + 1);
     });
     return '';
   }

@@ -16,8 +16,7 @@
         "destination": "/index.html"
       }
     ]
-  }
-  ,
+  },
   "emulators": {
     "storage": {
       "port": 9199
@@ -25,10 +24,15 @@
     "ui": {
       "enabled": true,
       "port": 4000
+    },
+    "dataconnect": {
+      "dataDir": "dataconnect/.dataconnect/pgliteData"
     }
-  }
-  ,
+  },
   "storage": {
     "rules": "storage.rules"
+  },
+  "dataconnect": {
+    "source": "dataconnect"
   }
 }

@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
@@ -46,8 +46,8 @@ import { FirestoreService } from '../../services/firestore.service';
                 }
               </div>
               <div class="avatar-info">
-                <h3>{{ auth.vaultUser()?.fullName ?? 'User' }}</h3>
-                <span>{{ auth.vaultUser()?.email }}</span>
+                <h3>{{ auth.vaultUser()?.fullName || auth.currentUser()?.displayName || 'User' }}</h3>
+                <span>{{ auth.vaultUser()?.email || auth.currentUser()?.email || 'No email available' }}</span>
                 <div class="verified-badge">
                   <mat-icon>verified</mat-icon>
                   Verified Account
@@ -57,12 +57,16 @@ import { FirestoreService } from '../../services/firestore.service';
             <div class="form-fields">
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Full Name</mat-label>
-                <input matInput [(ngModel)]="fullName" />
+                <input matInput [ngModel]="fullName()" (ngModelChange)="fullName.set($event)" />
                 <mat-icon matPrefix>badge</mat-icon>
               </mat-form-field>
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Email Address</mat-label>
-                <input matInput [value]="auth.vaultUser()?.email ?? ''" readonly />
+                <input
+                  matInput
+                  [value]="auth.vaultUser()?.email || auth.currentUser()?.email || ''"
+                  readonly
+                />
                 <mat-icon matPrefix>email</mat-icon>
               </mat-form-field>
               <button class="btn-gradient save-btn" (click)="saveProfile()" [disabled]="saving()">
@@ -277,7 +281,17 @@ export class SettingsComponent {
   private snackBar = inject(MatSnackBar);
 
   saving = signal(false);
-  fullName = this.auth.vaultUser()?.fullName ?? '';
+  fullName = signal('');
+
+  constructor() {
+    effect(() => {
+      const vaultUser = this.auth.vaultUser();
+      const firebaseUser = this.auth.currentUser();
+      if (!this.fullName() && (vaultUser?.fullName || firebaseUser?.displayName)) {
+        this.fullName.set(vaultUser?.fullName ?? firebaseUser?.displayName ?? '');
+      }
+    });
+  }
 
   stats = () => this.firestoreService.getStats(this.auth.currentUser()?.uid ?? '');
   percent = () => {
@@ -286,10 +300,11 @@ export class SettingsComponent {
   };
 
   async saveProfile() {
-    if (!this.fullName.trim()) return;
+    const name = this.fullName().trim();
+    if (!name) return;
     this.saving.set(true);
     try {
-      await this.auth.updateUserProfile({ fullName: this.fullName.trim() });
+      await this.auth.updateUserProfile({ fullName: name });
       this.snackBar.open('Profile updated', 'OK', { duration: 2000 });
     } catch {
       this.snackBar.open('Failed to update profile', 'Dismiss', { duration: 3000 });

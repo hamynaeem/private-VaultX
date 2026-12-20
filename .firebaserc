@@ -1,5 +1,8 @@
 {
   "projects": {
-    "default": "cafebite"
-  }
+    "default": "sw-billing-b6e28",
+    "y": "sw-billing-b6e28"
+  },
+  "targets": {},
+  "etags": {}
 }

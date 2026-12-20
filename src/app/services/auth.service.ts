@@ -1,25 +1,27 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
 import {
   Auth,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  sendPasswordResetEmail,
-  GoogleAuthProvider,
-  signInWithPopup,
-  updateProfile,
-  sendEmailVerification,
-  updatePassword,
-  User,
-  onAuthStateChanged,
 } from '@angular/fire/auth';
+import {
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import {
   Firestore,
   doc,
-  setDoc,
   getDoc,
-  updateDoc,
   serverTimestamp,
+  setDoc,
+  updateDoc,
 } from '@angular/fire/firestore';
 import { Router } from '@angular/router';
 import { VaultUser } from '../models/vault.models';

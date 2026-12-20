@@ -1,0 +1,57 @@
+{
+  "name": "vault-x",
+  "version": "0.0.0",
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test",
+    "deploy": "ng build --configuration production && npx firebase-tools deploy --only hosting",
+    "deploy:prod": "npm run build && npx firebase-tools deploy --only hosting"
+  },
+  "prettier": {
+    "printWidth": 100,
+    "singleQuote": true,
+    "overrides": [
+      {
+        "files": "*.html",
+        "options": {
+          "parser": "angular"
+        }
+      }
+    ]
+  },
+  "private": true,
+  "packageManager": "npm@11.6.2",
+  "dependencies": {
+    "@angular/animations": "^21.2.15",
+    "@angular/cdk": "^21.2.13",
+    "@angular/common": "^21.0.0",
+    "@angular/compiler": "^21.0.0",
+    "@angular/core": "^21.0.0",
+    "@angular/fire": "^20.0.1",
+    "@angular/forms": "^21.0.0",
+    "@angular/material": "^21.2.13",
+    "@angular/platform-browser": "^21.0.0",
+    "@angular/router": "^21.0.0",
+    "dexie": "^3.2.2",
+    "firebase": "^12.14.0",
+    "gapi-script": "^1.2.0",
+    "googleapis": "^173.0.0",
+    "rxjs": "~7.8.0",
+    "toml": "^4.1.1",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^21.0.4",
+    "@angular/cli": "^21.0.4",
+    "@angular/compiler-cli": "^21.0.0",
+    "@tailwindcss/vite": "^4.3.0",
+    "jsdom": "^27.1.0",
+    "tailwindcss": "^4.3.0",
+    "typescript": "~5.9.2",
+    "vercel": "^54.14.0",
+    "vitest": "^4.0.8"
+  }
+}
