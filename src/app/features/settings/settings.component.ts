@@ -176,13 +176,51 @@ import { FirestoreService } from '../../services/firestore.service';
                 <h4>Delete Account</h4>
                 <p>Permanently delete your account and all data</p>
               </div>
-              <button class="danger-btn delete">
-                <mat-icon>delete_forever</mat-icon> Delete
+              <button
+                class="danger-btn delete"
+                (click)="showDeleteModal.set(true)"
+                [disabled]="deletingAccount()"
+              >
+                <mat-icon>delete_forever</mat-icon>
+                {{ deletingAccount() ? 'Deleting...' : 'Delete' }}
               </button>
             </div>
           </div>
         </div>
       </div>
+
+      <!-- Delete Account Confirmation Modal -->
+      @if (showDeleteModal()) {
+        <div class="delete-modal-backdrop" (click)="!deletingAccount() && showDeleteModal.set(false)">
+          <div class="delete-modal glass-card" (click)="$event.stopPropagation()">
+            <h3>Permanently Close Account?</h3>
+            <p>
+              This immediately deletes your sign-in account, profile, folders, and file records. This cannot be undone.
+            </p>
+            <div class="delete-modal-actions">
+              <button
+                mat-stroked-button
+                (click)="showDeleteModal.set(false)"
+                [disabled]="deletingAccount()"
+              >
+                Cancel
+              </button>
+              <button
+                class="danger-btn delete"
+                (click)="confirmDeleteAccount()"
+                [disabled]="deletingAccount()"
+              >
+                @if (deletingAccount()) {
+                  <mat-spinner diameter="16"></mat-spinner>
+                } @else {
+                  <mat-icon>delete_forever</mat-icon>
+                }
+                Permanently Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -261,10 +299,26 @@ import { FirestoreService } from '../../services/firestore.service';
       background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3);
       color: #ef4444; cursor: pointer; transition: all 0.2s; white-space: nowrap;
     }
-    .danger-btn:hover { background: rgba(239,68,68,0.2); }
+    .danger-btn:hover:not(:disabled) { background: rgba(239,68,68,0.2); }
+    .danger-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     .danger-btn.delete { background: #ef4444; color: white; border-color: #ef4444; }
-    .danger-btn.delete:hover { background: #dc2626; }
+    .danger-btn.delete:hover:not(:disabled) { background: #dc2626; }
     .danger-btn mat-icon { font-size: 16px; width: 16px; height: 16px; }
+
+    /* Delete Confirmation Modal */
+    .delete-modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.8);
+      backdrop-filter: blur(6px); z-index: 9999;
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .delete-modal {
+      width: 420px; max-width: 100%; padding: 24px; border-radius: 16px;
+      background: #111622; color: #f8fafc; border: 1px solid rgba(239, 68, 68, 0.35);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .delete-modal h3 { margin: 0; font-size: 18px; font-weight: 700; color: #f87171; }
+    .delete-modal p { margin: 0; font-size: 14px; color: var(--text-secondary); line-height: 1.5; }
+    .delete-modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
 
     @media (max-width: 768px) {
       .settings-grid { grid-template-columns: 1fr; }
@@ -281,6 +335,8 @@ export class SettingsComponent {
   private snackBar = inject(MatSnackBar);
 
   saving = signal(false);
+  deletingAccount = signal(false);
+  showDeleteModal = signal(false);
   fullName = signal('');
 
   constructor() {
@@ -296,7 +352,7 @@ export class SettingsComponent {
   stats = () => this.firestoreService.getStats(this.auth.currentUser()?.uid ?? '');
   percent = () => {
     const s = this.stats();
-    return (s.storageUsed / s.storageLimit) * 100;
+    return s.storageLimit ? (s.storageUsed / s.storageLimit) * 100 : 0;
   };
 
   async saveProfile() {
@@ -310,6 +366,39 @@ export class SettingsComponent {
       this.snackBar.open('Failed to update profile', 'Dismiss', { duration: 3000 });
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  async confirmDeleteAccount() {
+    if (this.deletingAccount()) return;
+    this.deletingAccount.set(true);
+    const uid = this.auth.currentUser()?.uid;
+
+    try {
+      await this.auth.deleteAccount();
+
+      if (uid) {
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith(`vault_security_${uid}_`))
+          .forEach((k) => localStorage.removeItem(k));
+      }
+
+      this.showDeleteModal.set(false);
+      this.snackBar.open('Account permanently closed', 'OK', { duration: 3000 });
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const msg =
+        code === 'auth/requires-recent-login'
+          ? 'Please sign in again, then retry deleting your account.'
+          : err instanceof Error
+            ? err.message
+            : 'Failed to delete account';
+      this.snackBar.open(msg, 'Dismiss', { duration: 5000 });
+    } finally {
+      this.deletingAccount.set(false);
     }
   }
 }
