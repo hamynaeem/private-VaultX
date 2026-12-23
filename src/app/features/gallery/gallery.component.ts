@@ -10,9 +10,9 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import JSZip from 'jszip';
-import { AuthService } from '../../services/auth.service';
-import { FirestoreService } from '../../services/firestore.service';
-import { StorageService } from '../../services/storage.service';
+import { LocalAuthService } from '../../services/local-auth.service';
+import { SqliteService } from '../../services/sqlite.service';
+import { DeviceFileService } from '../../services/device-file.service';
 import { LocalStorageService } from '../../services/local-storage.service';
 import { VaultFile } from '../../models/vault.models';
 
@@ -360,14 +360,14 @@ import { VaultFile } from '../../models/vault.models';
   `],
 })
 export class GalleryComponent implements OnDestroy {
-  private auth = inject(AuthService);
-  private firestoreService = inject(FirestoreService);
-  storage = inject(StorageService);
+  private auth = inject(LocalAuthService);
+  private sqlite = inject(SqliteService);
+  storage = inject(DeviceFileService);
   private localStorage = inject(LocalStorageService);
   private snackBar = inject(MatSnackBar);
 
   photos = computed(() =>
-    this.firestoreService.files().filter((f) => f.fileType === 'photo'),
+    this.sqlite.files().filter((f) => f.fileType === 'photo'),
   );
 
   search = signal('');
@@ -488,7 +488,7 @@ export class GalleryComponent implements OnDestroy {
     }
 
     const a = document.createElement('a');
-    a.href = photo.downloadUrl;
+    a.href = photo.downloadUrl ?? photo.localUri;
     a.download = photo.fileName;
     a.target = '_blank';
     document.body.appendChild(a);
@@ -595,14 +595,8 @@ export class GalleryComponent implements OnDestroy {
   }
 
   private async removeSinglePhoto(photo: VaultFile): Promise<void> {
-    if (photo.storagePath?.startsWith('local:')) {
-      const fileId = photo.storagePath.replace(/^local:/, '');
-      await this.localStorage.deleteFile(fileId);
-      this.revokeLocalPreview(fileId);
-    } else if (photo.storagePath) {
-      await this.storage.deleteFile(photo.storagePath);
-    }
-    await this.firestoreService.deleteFile(photo.id);
+    const uid = this.auth.currentUser()?.uid ?? photo.userId;
+    await this.storage.deleteFile(uid, photo);
     if (this.activePhoto()?.id === photo.id) {
       this.activePhoto.set(null);
     }
@@ -613,7 +607,9 @@ export class GalleryComponent implements OnDestroy {
       const fileId = photo.downloadUrl.replace('local:', '');
       return this.localStorage.downloadFileAsBlob(fileId);
     }
-    const response = await fetch(photo.downloadUrl);
+    const blob = await this.storage.readFileBlob(photo.relativePath);
+    if (blob) return blob;
+    const response = await fetch(photo.downloadUrl ?? photo.localUri);
     if (!response.ok) throw new Error('Network error');
     return response.blob();
   }
@@ -634,7 +630,7 @@ export class GalleryComponent implements OnDestroy {
   private toTime(photo: VaultFile): number {
     const raw = (photo as VaultFile & { createdAt?: unknown }).createdAt;
     if (!raw) return 0;
-    if (raw instanceof Date) return raw.getTime();
+    if (typeof raw === 'number') return raw;
     if (typeof raw === 'object' && 'toMillis' in raw && typeof (raw as { toMillis: () => number }).toMillis === 'function') {
       return (raw as { toMillis: () => number }).toMillis();
     }

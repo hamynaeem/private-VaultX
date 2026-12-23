@@ -9,8 +9,9 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatCheckboxModule } from '@angular/material/checkbox';
-import { AuthService } from '../../services/auth.service';
-import { FirestoreService } from '../../services/firestore.service';
+import { LocalAuthService } from '../../services/local-auth.service';
+import { SqliteService } from '../../services/sqlite.service';
+import { DeviceFileService } from '../../services/device-file.service';
 import { VaultFolder, VaultFile } from '../../models/vault.models';
 
 @Component({
@@ -331,12 +332,13 @@ import { VaultFolder, VaultFile } from '../../models/vault.models';
   `],
 })
 export class FoldersComponent {
-  private auth = inject(AuthService);
-  private firestoreService = inject(FirestoreService);
+  private auth = inject(LocalAuthService);
+  private sqlite = inject(SqliteService);
+  private deviceFiles = inject(DeviceFileService);
   private snackBar = inject(MatSnackBar);
   private sanitizer = inject(DomSanitizer);
 
-  folders = this.firestoreService.folders;
+  folders = this.sqlite.folders;
   selectedFolder = signal<VaultFolder | null>(null);
   selectedIds = signal<Set<string>>(new Set());
   previewFile = signal<VaultFile | null>(null);
@@ -352,7 +354,7 @@ export class FoldersComponent {
   folderFiles = computed(() => {
     const folder = this.selectedFolder();
     if (!folder) return [];
-    return this.firestoreService.files().filter((f) => f.folderId === folder.id);
+    return this.sqlite.files().filter((f) => f.folderId === folder.id);
   });
 
   allSelected = computed(() => {
@@ -496,7 +498,7 @@ export class FoldersComponent {
 
   async deleteFile(file: VaultFile) {
     if (!confirm(`Delete "${file.fileName}"?`)) return;
-    const fs = this.firestoreService as any;
+    const fs = this.deviceFiles as any;
     try {
       if (typeof fs.deleteFile === 'function') {
         await fs.deleteFile(file);
@@ -523,7 +525,7 @@ export class FoldersComponent {
     if (files.length === 0) return;
     if (!confirm(`Delete ${files.length} selected file(s)?`)) return;
 
-    const fs = this.firestoreService as any;
+    const fs = this.deviceFiles as any;
     this.isDeleting.set(true);
     let deleted = 0;
 
@@ -552,7 +554,7 @@ export class FoldersComponent {
   }
 
   getFileCount(folderId: string): number {
-    return this.firestoreService.files().filter((f) => f.folderId === folderId).length;
+    return this.sqlite.files().filter((f) => f.folderId === folderId).length;
   }
 
   getFileIcon(fileType: VaultFile['fileType']): string {
@@ -582,7 +584,7 @@ export class FoldersComponent {
     const uid = this.auth.currentUser()?.uid;
     if (!uid) return;
     try {
-      await this.firestoreService.addFolder({ userId: uid, name, createdAt: null as any });
+      await this.deviceFiles.createFolder(uid, name);
       this.newFolderName = '';
       this.showCreate.set(false);
       this.snackBar.open('Folder created', 'OK', { duration: 2000 });
@@ -601,7 +603,7 @@ export class FoldersComponent {
     const folder = this.renaming();
     if (!folder || !this.renameName.trim()) return;
     try {
-      await this.firestoreService.updateFolder(folder.id, { name: this.renameName.trim() });
+      await this.deviceFiles.renameFolder(folder.userId, folder.id, this.renameName.trim());
       this.renaming.set(null);
       this.snackBar.open('Folder renamed', 'OK', { duration: 2000 });
     } catch {
@@ -613,7 +615,7 @@ export class FoldersComponent {
     event.stopPropagation();
     if (!confirm(`Delete folder "${folder.name}"? Files inside will not be deleted.`)) return;
     try {
-      await this.firestoreService.deleteFolder(folder.id);
+      await this.deviceFiles.deleteFolder(folder.userId, folder.id);
       if (this.selectedFolder()?.id === folder.id) {
         this.closeFolder();
       }

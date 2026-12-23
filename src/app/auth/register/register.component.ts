@@ -6,14 +6,14 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { AuthService } from '../../services/auth.service';
+import { LocalAuthService } from '../../services/local-auth.service';
 
 function passwordMatchValidator(group: AbstractControl): ValidationErrors | null {
   const password = group.get('password')?.value;
@@ -79,9 +79,10 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
               formControlName="email"
               autocomplete="email"
               inputmode="email"
-              placeholder="you@example.com"
+              placeholder="you@gmail.com"
             />
             <mat-icon matPrefix>email</mat-icon>
+            <mat-hint>Use Gmail, Outlook, or Proton Mail</mat-hint>
             @if (form.controls.email.touched && form.controls.email.hasError('required')) {
               <mat-error>Email is required</mat-error>
             }
@@ -149,23 +150,6 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
             }
           </button>
         </form>
-
-        <div class="divider"><span>or continue with</span></div>
-
-        <button
-          type="button"
-          class="google-btn"
-          (click)="onGoogleSignIn()"
-          [disabled]="loading()"
-        >
-          <img
-            src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
-            alt=""
-            width="20"
-            height="20"
-          />
-          <span>Continue with Google</span>
-        </button>
 
         <p class="auth-switch">
           Already have an account?
@@ -267,7 +251,8 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
   `],
 })
 export class RegisterComponent {
-  private readonly auth = inject(AuthService);
+  private readonly auth = inject(LocalAuthService);
+  private readonly router = inject(Router);
   private readonly snackBar = inject(MatSnackBar);
   private readonly fb = inject(FormBuilder);
 
@@ -299,21 +284,9 @@ export class RegisterComponent {
     const { fullName, email, password } = this.form.getRawValue();
     this.loading.set(true);
     try {
-      await this.auth.register(email.trim(), password, fullName.trim());
-      this.snackBar.open('Account created! Please verify your email.', 'OK', { duration: 6000 });
-    } catch (error: unknown) {
-      this.showError(error);
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
-  async onGoogleSignIn(): Promise<void> {
-    if (this.loading()) return;
-
-    this.loading.set(true);
-    try {
-      await this.auth.googleSignIn();
+      await this.auth.register(fullName.trim(), email.trim(), password);
+      this.snackBar.open('Local vault account created on this device.', 'OK', { duration: 4000 });
+      await this.router.navigate(['/dashboard']);
     } catch (error: unknown) {
       this.showError(error);
     } finally {
@@ -322,26 +295,10 @@ export class RegisterComponent {
   }
 
   private showError(error: unknown): void {
-    this.snackBar.open(this.getErrorMessage(error), 'Dismiss', { duration: 4000 });
-  }
-
-  private getErrorMessage(error: unknown): string {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code ?? '')
-        : '';
-
-    switch (code) {
-      case 'auth/email-already-in-use':
-        return 'An account with this email already exists.';
-      case 'auth/invalid-email':
-        return 'Please enter a valid email address.';
-      case 'auth/weak-password':
-        return 'Password is too weak. Use at least 8 characters.';
-      case 'auth/popup-closed-by-user':
-        return 'Google sign-in was cancelled.';
-      default:
-        return 'Registration failed. Please try again.';
-    }
+    const msg =
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String((error as { message?: unknown }).message ?? 'Registration failed.')
+        : 'Registration failed.';
+    this.snackBar.open(msg, 'Dismiss', { duration: 4500 });
   }
 }

@@ -7,10 +7,10 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { AuthService } from '../../services/auth.service';
-import { StorageService } from '../../services/storage.service';
+import { LocalAuthService } from '../../services/local-auth.service';
+import { DeviceFileService, MAX_FILE_SIZE_BYTES } from '../../services/device-file.service';
 import { LocalStorageService } from '../../services/local-storage.service';
-import { FirestoreService } from '../../services/firestore.service';
+import { SqliteService } from '../../services/sqlite.service';
 import { UploadTask } from '../../models/vault.models';
 
 @Component({
@@ -76,7 +76,7 @@ import { UploadTask } from '../../models/vault.models';
             <span class="badge badge-doc">Documents</span>
             <span class="badge badge-other">Others</span>
           </div>
-          <p class="file-limit">Maximum file size: 50MB per file</p>
+          <p class="file-limit">Maximum file size: 500MB per file</p>
         </div>
       </div>
 
@@ -227,13 +227,15 @@ import { UploadTask } from '../../models/vault.models';
   `],
 })
 export class UploadComponent {
-  private auth = inject(AuthService);
-  private storageService = inject(StorageService);
+  private readonly MAX_FILE_SIZE = MAX_FILE_SIZE_BYTES; // 500MB
+
+  private auth = inject(LocalAuthService);
+  private storageService = inject(DeviceFileService);
   private localStorage = inject(LocalStorageService);
-  private firestoreService = inject(FirestoreService);
+  private sqlite = inject(SqliteService);
   private snackBar = inject(MatSnackBar);
 
-  folders = this.firestoreService.folders;
+  folders = this.sqlite.folders;
   uploadQueue = signal<UploadTask[]>([]);
   isDragging = signal(false);
   isUploading = signal(false);
@@ -267,10 +269,10 @@ export class UploadComponent {
   }
 
   private addFiles(files: File[]) {
-    const valid = files.filter((f) => f.size <= 50 * 1024 * 1024);
-    const invalid = files.filter((f) => f.size > 50 * 1024 * 1024);
+    const valid = files.filter((f) => f.size <= this.MAX_FILE_SIZE);
+    const invalid = files.filter((f) => f.size > this.MAX_FILE_SIZE);
     if (invalid.length) {
-      this.snackBar.open(`${invalid.length} file(s) exceed 50MB limit`, 'Dismiss', { duration: 3000 });
+      this.snackBar.open(`${invalid.length} file(s) exceed 500MB limit`, 'Dismiss', { duration: 3000 });
     }
     const tasks: UploadTask[] = valid.map((file) => ({
       file,
@@ -289,42 +291,19 @@ export class UploadComponent {
 
     for (const task of pending) {
       this.updateTask(task.file.name, { status: 'uploading' });
-      await new Promise<void>((resolve) => {
-        this.storageService.uploadFile(
+      try {
+        await this.storageService.uploadFile(
           uid,
           task.file,
+          this.selectedFolder || null,
           (progress) => this.updateTask(task.file.name, { progress }),
-          async (url, path) => {
-            const fileType = this.storageService.getFileType(task.file);
-            try {
-              const docRef = await this.firestoreService.addFile({
-                userId: uid,
-                folderId: this.selectedFolder || null,
-                fileName: task.file.name,
-                fileType,
-                mimeType: task.file.type,
-                fileSize: task.file.size,
-                downloadUrl: url,
-                storagePath: path,
-                createdAt: null as any,
-              });
-              console.log('File metadata saved to Firestore', docRef);
-              this.updateTask(task.file.name, { status: 'success', progress: 100 });
-            } catch (err: any) {
-              console.error('Failed to save file metadata', err);
-              const msg = err?.message ?? String(err);
-              this.updateTask(task.file.name, { status: 'error', error: msg });
-              this.snackBar.open('Failed to save file metadata: ' + msg, 'Dismiss', { duration: 5000 });
-            } finally {
-              resolve();
-            }
-          },
-          (err) => {
-            this.updateTask(task.file.name, { status: 'error', error: err.message });
-            resolve();
-          },
         );
-      });
+        this.updateTask(task.file.name, { status: 'success', progress: 100 });
+      } catch (err: any) {
+        const msg = err?.message ?? String(err);
+        this.updateTask(task.file.name, { status: 'error', error: msg });
+        this.snackBar.open('Upload failed: ' + msg, 'Dismiss', { duration: 5000 });
+      }
     }
 
     this.isUploading.set(false);
@@ -338,14 +317,8 @@ export class UploadComponent {
       this.snackBar.open('Not signed in', 'Dismiss', { duration: 3000 });
       return;
     }
-    this.snackBar.open('Syncing local files...', '', { duration: 2000 });
-    try {
-      const res = await this.firestoreService.syncLocalFiles(uid);
-      this.snackBar.open(`Synced ${res.created} file(s)`, 'OK', { duration: 4000 });
-    } catch (err: any) {
-      console.error('Sync failed', err);
-      this.snackBar.open('Sync failed: ' + (err?.message ?? String(err)), 'Dismiss', { duration: 5000 });
-    }
+    await this.sqlite.syncUserState(uid);
+    this.snackBar.open('Local SQLite vault synced', 'OK', { duration: 3000 });
   }
 
   private updateTask(name: string, partial: Partial<UploadTask>) {

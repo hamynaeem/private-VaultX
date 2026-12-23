@@ -9,8 +9,9 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import JSZip from 'jszip';
-import { FirestoreService } from '../../services/firestore.service';
-import { StorageService } from '../../services/storage.service';
+import { SqliteService } from '../../services/sqlite.service';
+import { DeviceFileService } from '../../services/device-file.service';
+import { LocalAuthService } from '../../services/local-auth.service';
 import { LocalStorageService } from '../../services/local-storage.service';
 import { VaultFile } from '../../models/vault.models';
 
@@ -281,13 +282,14 @@ import { VaultFile } from '../../models/vault.models';
   `],
 })
 export class DocumentsComponent {
-  private readonly firestoreService = inject(FirestoreService);
-  readonly storage = inject(StorageService);
+  private readonly sqlite = inject(SqliteService);
+  private readonly auth = inject(LocalAuthService);
+  readonly storage = inject(DeviceFileService);
   private readonly localStorage = inject(LocalStorageService);
   private readonly snackBar = inject(MatSnackBar);
 
   readonly docs = computed(() =>
-    this.firestoreService.files().filter((f) => f.fileType !== 'photo'),
+    this.sqlite.files().filter((f) => f.fileType !== 'photo'),
   );
 
   readonly search = signal('');
@@ -374,7 +376,7 @@ export class DocumentsComponent {
     }
 
     const a = document.createElement('a');
-    a.href = file.downloadUrl;
+    a.href = file.downloadUrl ?? file.localUri;
     a.download = file.fileName;
     a.target = '_blank';
     document.body.appendChild(a);
@@ -477,21 +479,15 @@ export class DocumentsComponent {
   }
 
   private async removeSingleDoc(file: VaultFile): Promise<void> {
-    if (file.storagePath?.startsWith('local:')) {
-      const fileId = file.storagePath.replace(/^local:/, '');
-      await this.localStorage.deleteFile(fileId);
-    } else if (file.storagePath) {
-      await this.storage.deleteFile(file.storagePath);
-    }
-    await this.firestoreService.deleteFile(file.id);
+    const uid = this.auth.currentUser()?.uid ?? file.userId;
+    await this.storage.deleteFile(uid, file);
   }
 
   private async fetchFileBlob(file: VaultFile): Promise<Blob> {
-    if (file.downloadUrl?.startsWith('local:')) {
-      return this.localStorage.downloadFileAsBlob(file.downloadUrl.replace('local:', ''));
-    }
-    const res = await fetch(file.downloadUrl);
-    if (!res.ok) throw new Error('Network error');
+    const blob = await this.storage.readFileBlob(file.relativePath);
+    if (blob) return blob;
+    const res = await fetch(file.downloadUrl ?? file.localUri);
+    if (!res.ok) throw new Error('File not found on device');
     return res.blob();
   }
 

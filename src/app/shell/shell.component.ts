@@ -1,17 +1,18 @@
-import { Component, inject, signal, HostListener } from '@angular/core';
-import { RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Router, RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatDividerModule } from '@angular/material/divider';
-import { AuthService } from '../services/auth.service';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { LocalAuthService } from '../services/local-auth.service';
 import { ThemeService } from '../services/theme.service';
-import { FirestoreService } from '../services/firestore.service';
-import { StorageService } from '../services/storage.service';
-import { effect } from '@angular/core';
-import { GoogleAuthService } from '../services/google-auth.service';
+import { SqliteService } from '../services/sqlite.service';
+import { DeviceFileService } from '../services/device-file.service';
+import { LocalBackupService } from '../services/local-backup.service';
 import { LocalStorageService } from '../services/local-storage.service';
 
 interface NavItem {
@@ -33,6 +34,8 @@ interface NavItem {
     MatTooltipModule,
     MatMenuModule,
     MatDividerModule,
+    MatSnackBarModule,
+    MatProgressSpinnerModule,
   ],
   template: `
     <div class="shell" [class.sidebar-open]="sidebarOpen()">
@@ -125,9 +128,13 @@ interface NavItem {
               <mat-icon>{{ theme.theme() === 'dark' ? 'light_mode' : 'dark_mode' }}</mat-icon>
             </button>
 
-            <!-- Connect Google Drive -->
-            <button class="icon-btn" (click)="toggleDrive()" [matTooltip]="googleAuth.isConnected() ? 'Connected to Google Drive' : 'Connect Google Drive'">
-              <mat-icon>{{ googleAuth.isConnected() ? 'cloud_done' : 'cloud' }}</mat-icon>
+            <!-- Local Backup & Restore -->
+            <button
+              class="icon-btn"
+              (click)="openDriveModal()"
+              matTooltip="Local Backup & Restore"
+            >
+              <mat-icon>save_alt</mat-icon>
             </button>
 
             <!-- User Menu -->
@@ -158,6 +165,63 @@ interface NavItem {
           <router-outlet></router-outlet>
         </main>
       </div>
+
+      <!-- Local Backup & Restore Modal -->
+      @if (driveModalOpen()) {
+        <div class="drive-modal-backdrop" (click)="driveModalOpen.set(false)">
+          <div class="drive-modal glass-card" (click)="$event.stopPropagation()">
+            <div class="drive-modal-header">
+              <div class="drive-modal-title">
+                <mat-icon>save_alt</mat-icon>
+                <h3>Local Backup &amp; Restore</h3>
+              </div>
+              <button class="icon-btn" (click)="driveModalOpen.set(false)">
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
+
+            <div class="drive-modal-body">
+              <div class="drive-actions-row">
+                <button class="btn-gradient" (click)="exportBackup()">
+                  <mat-icon>download</mat-icon>
+                  Export JSON Backup
+                </button>
+                <button mat-stroked-button (click)="exportZipBackup()">
+                  <mat-icon>folder_zip</mat-icon>
+                  Export ZIP Bundle
+                </button>
+              </div>
+
+              <div class="drive-mode-row">
+                <label>Restore Mode:</label>
+                <select [value]="restoreMode()" (change)="restoreMode.set($any($event.target).value)">
+                  <option value="skip-duplicates">Skip duplicates (recommended)</option>
+                  <option value="merge">Merge (create new copies)</option>
+                </select>
+              </div>
+
+              <div class="drive-actions-row">
+                <input
+                  #backupInput
+                  type="file"
+                  accept=".json,application/json"
+                  style="display: none"
+                  (change)="onBackupFileSelected($event)"
+                />
+                <button mat-stroked-button (click)="backupInput.click()">
+                  <mat-icon>upload_file</mat-icon>
+                  Import Local JSON Backup
+                </button>
+              </div>
+
+              <p class="drive-note">
+                <mat-icon>info</mat-icon>
+                Backups are saved to and restored from your local device storage inside an atomic SQLite transaction.
+              </p>
+            </div>
+          </div>
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -294,17 +358,73 @@ interface NavItem {
       .menu-btn { display: flex; }
       .page-content { padding: 16px; }
     }
+
+    .drive-modal-backdrop {
+      position: fixed; inset: 0; z-index: 1000;
+      background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .drive-modal {
+      width: 100%; max-width: 520px; padding: 20px;
+      display: flex; flex-direction: column; gap: 16px;
+      max-height: 85vh; overflow-y: auto;
+    }
+    .drive-modal-header {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .drive-modal-title {
+      display: flex; align-items: center; gap: 10px;
+    }
+    .drive-modal-title h3 { margin: 0; font-size: 17px; font-weight: 700; }
+    .drive-modal-body { display: flex; flex-direction: column; gap: 14px; }
+    .drive-status-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .drive-status-badge {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .drive-status-badge.connected { color: #10b981; }
+    .drive-actions-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .drive-mode-row {
+      display: flex; align-items: center; gap: 10px; font-size: 13px;
+    }
+    .drive-mode-row select {
+      background: var(--surface-card, rgba(255,255,255,0.06));
+      color: var(--text-primary); border: 1px solid var(--border-color);
+      border-radius: 8px; padding: 6px 10px; font-size: 13px;
+    }
+    .drive-note {
+      display: flex; align-items: flex-start; gap: 8px; margin: 0;
+      font-size: 12px; color: var(--text-secondary);
+      background: rgba(99, 102, 241, 0.08); padding: 10px 12px; border-radius: 10px;
+    }
+    .drive-note mat-icon { font-size: 16px; width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
+    .drive-backups-list { display: flex; flex-direction: column; gap: 8px; }
+    .drive-empty { font-size: 13px; color: var(--text-secondary); text-align: center; padding: 16px; }
+    .drive-backup-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color);
+    }
+    .backup-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .backup-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .backup-date { font-size: 11px; color: var(--text-secondary); }
   `],
 })
 export class ShellComponent {
-  auth = inject(AuthService);
+  auth = inject(LocalAuthService);
   theme = inject(ThemeService);
-  private firestoreService = inject(FirestoreService);
-  storage = inject(StorageService);
-  googleAuth = inject(GoogleAuthService);
+  private sqlite = inject(SqliteService);
+  storage = inject(DeviceFileService);
+  localBackup = inject(LocalBackupService);
   localStorage = inject(LocalStorageService);
+  private router = inject(Router);
+  private snackBar = inject(MatSnackBar);
+  private readonly activeUid = computed(() => this.auth.currentUser()?.uid ?? null);
 
   sidebarOpen = signal(false);
+  driveModalOpen = signal(false);
+  restoreMode = signal<'skip-duplicates' | 'merge'>('skip-duplicates');
 
   navItems: NavItem[] = [
     { label: 'Dashboard', icon: 'dashboard', route: '/dashboard' },
@@ -312,46 +432,89 @@ export class ShellComponent {
     { label: 'Photos', icon: 'photo_library', route: '/gallery' },
     { label: 'Documents', icon: 'folder_open', route: '/documents' },
     { label: 'Folders', icon: 'create_new_folder', route: '/folders' },
+    { label: 'Mail', icon: 'mail', route: '/mail' },
     { label: 'Security', icon: 'security', route: '/security' },
     { label: 'Settings', icon: 'settings', route: '/settings' },
   ];
 
   storagePercent() {
-    const s = this.firestoreService.getStats(this.auth.currentUser()?.uid ?? '');
+    const s = this.stats();
     return Math.min((s.storageUsed / s.storageLimit) * 100, 100);
   }
 
   stats() {
-    return this.firestoreService.getStats(this.auth.currentUser()?.uid ?? '');
+    const files = this.sqlite.files();
+    const storageUsed = files.reduce((sum, f) => sum + f.fileSize, 0);
+    return {
+      totalFiles: files.length,
+      totalPhotos: files.filter((f) => f.fileType === 'photo').length,
+      totalDocuments: files.filter((f) => f.fileType === 'document').length,
+      totalPdfs: files.filter((f) => f.fileType === 'pdf').length,
+      storageUsed,
+      storageLimit: 5 * 1024 * 1024 * 1024,
+    };
   }
 
   constructor() {
     effect(() => {
-      const uid = this.auth.currentUser()?.uid;
+      const uid = this.activeUid();
       if (uid) {
-        this.firestoreService.subscribeToFiles(uid as string);
-        this.firestoreService.subscribeToFolders(uid as string);
+        untracked(() => {
+          void this.sqlite.syncUserState(uid);
+        });
       }
     });
   }
 
-  async toggleDrive() {
+  openDriveModal() {
+    this.driveModalOpen.set(true);
+  }
+
+  async exportBackup() {
+    const uid = this.auth.currentUser()?.uid;
+    if (!uid) return;
     try {
-      if (this.googleAuth.isConnected()) {
-        await this.googleAuth.revokeToken();
-        return;
-      }
-      await this.googleAuth.connect('consent');
-      // ensure local vault exists
-      await this.localStorage.ensureVaultFolder();
+      await this.localBackup.exportJsonBackup(uid);
     } catch (e: any) {
-      console.error(e);
-      alert('Google Drive connect failed: ' + (e.message || e));
+      this.snackBar.open('Backup export failed: ' + (e?.message || e), 'OK', {
+        duration: 4000,
+      });
+    }
+  }
+
+  async exportZipBackup() {
+    const uid = this.auth.currentUser()?.uid;
+    if (!uid) return;
+    try {
+      await this.localBackup.exportZipBackup(uid);
+    } catch (e: any) {
+      this.snackBar.open('ZIP backup failed: ' + (e?.message || e), 'OK', {
+        duration: 4000,
+      });
+    }
+  }
+
+  async onBackupFileSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    const uid = this.auth.currentUser()?.uid;
+    if (!file || !uid) return;
+    try {
+      const text = await file.text();
+      const payload = JSON.parse(text);
+      await this.localBackup.importBackupData(uid, payload, { mode: this.restoreMode() });
+      this.driveModalOpen.set(false);
+    } catch (e: any) {
+      this.snackBar.open('Restore failed: ' + (e?.message || e), 'OK', {
+        duration: 4000,
+      });
+    } finally {
+      input.value = '';
     }
   }
 
   getPageTitle(): string {
-    const path = window.location.pathname;
+    const path = this.router.url.split('?')[0] || window.location.pathname;
     const item = this.navItems.find((n) => n.route === path);
     return item?.label ?? 'VaultX';
   }

@@ -1,35 +1,33 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { AuthService } from '../services/auth.service';
-import { toObservable } from '@angular/core/rxjs-interop';
-import { filter, map, take } from 'rxjs/operators';
+import { LocalAuthService } from '../services/local-auth.service';
 
-export const authGuard: CanActivateFn = () => {
-  const auth = inject(AuthService);
+export const authGuard: CanActivateFn = async () => {
+  const auth = inject(LocalAuthService);
   const router = inject(Router);
 
-  return toObservable(auth.isLoading).pipe(
-    filter((loading) => !loading),
-    take(1),
-    map(() => {
-      if (auth.isAuthenticated()) return true;
-      router.navigate(['/auth/login']);
-      return false;
-    }),
-  );
+  if (auth.loading()) {
+    await auth.restoreSession();
+  }
+
+  if (auth.isAuthenticated()) {
+    return true;
+  }
+
+  return router.createUrlTree(['/auth/login']);
 };
 
-export const guestGuard: CanActivateFn = () => {
-  const auth = inject(AuthService);
+export const guestGuard: CanActivateFn = async () => {
+  const auth = inject(LocalAuthService);
   const router = inject(Router);
 
-  return toObservable(auth.isLoading).pipe(
-    filter((loading) => !loading),
-    take(1),
-    map(() => {
-      if (!auth.isAuthenticated()) return true;
-      router.navigate(['/dashboard']);
-      return false;
-    }),
-  );
+  if (auth.loading()) {
+    await auth.restoreSession();
+  }
+
+  if (!auth.isAuthenticated()) {
+    return true;
+  }
+
+  return router.createUrlTree(['/dashboard']);
 };

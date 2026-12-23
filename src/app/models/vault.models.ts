@@ -1,11 +1,10 @@
-import { Timestamp } from '@angular/fire/firestore';
-
 export interface VaultUser {
   uid: string;
   fullName: string;
   email: string;
   photoURL: string;
-  createdAt: Timestamp;
+  createdAt: number; // epoch ms
+  updatedAt?: number;
   storageUsed: number; // bytes
 }
 
@@ -13,7 +12,9 @@ export interface VaultFolder {
   id: string;
   userId: string;
   name: string;
-  createdAt: Timestamp;
+  parentId?: string | null;
+  createdAt: number; // epoch ms
+  updatedAt?: number;
   fileCount?: number;
 }
 
@@ -25,10 +26,14 @@ export interface VaultFile {
   fileType: 'photo' | 'document' | 'pdf' | 'other';
   mimeType: string;
   fileSize: number; // bytes
-  downloadUrl: string;
+  localUri: string;
+  relativePath: string;
+  sha256?: string;
+  downloadUrl?: string;
   thumbnailUrl?: string;
-  storagePath: string;
-  createdAt: Timestamp;
+  storagePath?: string;
+  createdAt: number; // epoch ms
+  restoredAt?: number;
 }
 
 export interface UploadTask {
@@ -51,9 +56,17 @@ export interface StorageStats {
 export interface LoginActivity {
   id: string;
   userId: string;
-  timestamp: Timestamp;
+  timestamp: number; // epoch ms
   device: string;
   location: string;
   ip: string;
   success: boolean;
+}
+
+export interface AppSettings {
+  userId: string;
+  theme: 'light' | 'dark' | 'system';
+  storageLimitBytes: number;
+  vaultRootPath: string;
+  updatedAt: number;
 }

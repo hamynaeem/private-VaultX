@@ -7,10 +7,14 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { AuthService } from '../../services/auth.service';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { RouterLink } from '@angular/router';
+import { LocalAuthService } from '../../services/local-auth.service';
 import { ThemeService } from '../../services/theme.service';
-import { StorageService } from '../../services/storage.service';
-import { FirestoreService } from '../../services/firestore.service';
+import { DeviceFileService } from '../../services/device-file.service';
+import { SqliteService } from '../../services/sqlite.service';
+import { LocalBackupService } from '../../services/local-backup.service';
+import { MailService } from '../../services/mail.service';
 
 @Component({
   selector: 'app-settings',
@@ -24,6 +28,8 @@ import { FirestoreService } from '../../services/firestore.service';
     MatInputModule,
     MatSnackBarModule,
     MatProgressSpinnerModule,
+    MatSlideToggleModule,
+    RouterLink,
   ],
   template: `
     <div class="settings-page animate-fadeIn">
@@ -46,7 +52,7 @@ import { FirestoreService } from '../../services/firestore.service';
                 }
               </div>
               <div class="avatar-info">
-                <h3>{{ auth.vaultUser()?.fullName || auth.currentUser()?.displayName || 'User' }}</h3>
+                <h3>{{ auth.vaultUser()?.fullName || 'User' }}</h3>
                 <span>{{ auth.vaultUser()?.email || auth.currentUser()?.email || 'No email available' }}</span>
                 <div class="verified-badge">
                   <mat-icon>verified</mat-icon>
@@ -154,6 +160,22 @@ import { FirestoreService } from '../../services/firestore.service';
                 <span>PDFs</span>
                 <span class="ml-auto">{{ stats().totalPdfs }} files</span>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mail Access & Consent -->
+        <div class="settings-card glass-card">
+          <div class="card-title"><mat-icon>mail</mat-icon> Mail Access &amp; Consent</div>
+          <div class="profile-section">
+            <p style="font-size: 13px; color: var(--text-secondary); margin: 0;">
+              Allow VaultX to request read-only Gmail access (<code>gmail.readonly</code>) to display
+              message metadata (From, Subject, Date, snippet). Disabled by default; revoking
+              immediately clears cached messages.
+            </p>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+              <span>Local EML/MBOX Reader (100% offline, no cloud Gmail)</span>
+              <a mat-stroked-button routerLink="/mail">Open Local Mail</a>
             </div>
           </div>
         </div>
@@ -328,11 +350,13 @@ import { FirestoreService } from '../../services/firestore.service';
   `],
 })
 export class SettingsComponent {
-  auth = inject(AuthService);
+  auth = inject(LocalAuthService);
   theme = inject(ThemeService);
-  storageService = inject(StorageService);
-  private firestoreService = inject(FirestoreService);
+  storageService = inject(DeviceFileService);
+  private sqlite = inject(SqliteService);
+  localBackup = inject(LocalBackupService);
   private snackBar = inject(MatSnackBar);
+  mail = inject(MailService);
 
   saving = signal(false);
   deletingAccount = signal(false);
@@ -343,24 +367,41 @@ export class SettingsComponent {
     effect(() => {
       const vaultUser = this.auth.vaultUser();
       const firebaseUser = this.auth.currentUser();
-      if (!this.fullName() && (vaultUser?.fullName || firebaseUser?.displayName)) {
-        this.fullName.set(vaultUser?.fullName ?? firebaseUser?.displayName ?? '');
+      if (!this.fullName() && vaultUser?.fullName) {
+        this.fullName.set(vaultUser.fullName);
       }
     });
   }
 
-  stats = () => this.firestoreService.getStats(this.auth.currentUser()?.uid ?? '');
+  stats = () => {
+    const files = this.sqlite.files();
+    const storageUsed = files.reduce((sum, f) => sum + f.fileSize, 0);
+    return {
+      totalFiles: files.length,
+      totalPhotos: files.filter((f) => f.fileType === 'photo').length,
+      totalDocuments: files.filter((f) => f.fileType === 'document').length,
+      totalPdfs: files.filter((f) => f.fileType === 'pdf').length,
+      storageUsed,
+      storageLimit: 5 * 1024 * 1024 * 1024,
+    };
+  };
   percent = () => {
     const s = this.stats();
     return s.storageLimit ? (s.storageUsed / s.storageLimit) * 100 : 0;
   };
+
+  async toggleMailConsent(_allowed: boolean) {
+    this.snackBar.open('Cloud Gmail integration is disabled in local-first mode.', 'OK', {
+      duration: 3000,
+    });
+  }
 
   async saveProfile() {
     const name = this.fullName().trim();
     if (!name) return;
     this.saving.set(true);
     try {
-      await this.auth.updateUserProfile({ fullName: name });
+      await this.auth.updateProfile({ fullName: name });
       this.snackBar.open('Profile updated', 'OK', { duration: 2000 });
     } catch {
       this.snackBar.open('Failed to update profile', 'Dismiss', { duration: 3000 });
@@ -375,7 +416,9 @@ export class SettingsComponent {
     const uid = this.auth.currentUser()?.uid;
 
     try {
-      await this.auth.deleteAccount();
+      await this.auth.deleteAccount(async () => {
+        if (uid) await this.storageService.wipeUserFiles(uid);
+      });
 
       if (uid) {
         Object.keys(localStorage)

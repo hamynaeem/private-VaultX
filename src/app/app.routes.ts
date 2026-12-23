@@ -63,6 +63,11 @@ export const routes: Routes = [
           import('./features/folders/folders.component').then((m) => m.FoldersComponent),
       },
       {
+        path: 'mail',
+        loadComponent: () =>
+          import('./features/mail/mail.component').then((m) => m.MailComponent),
+      },
+      {
         path: 'security',
         loadComponent: () =>
           import('./features/security/security.component').then((m) => m.SecurityComponent),

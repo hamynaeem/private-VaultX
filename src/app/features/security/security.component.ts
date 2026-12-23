@@ -8,7 +8,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { AuthService } from '../../services/auth.service';
+import { LocalAuthService } from '../../services/local-auth.service';
 
 interface SecurityOption {
   key: 'loginAlerts' | 'sessionTimeout' | 'pinLock' | 'encryptedVault';
@@ -342,7 +342,7 @@ interface LoginSession {
   `],
 })
 export class SecurityComponent implements OnInit, OnDestroy {
-  private auth = inject(AuthService);
+  private auth = inject(LocalAuthService);
   private snackBar = inject(MatSnackBar);
   private fb = inject(FormBuilder);
 

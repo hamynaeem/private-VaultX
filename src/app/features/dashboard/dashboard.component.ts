@@ -3,9 +3,9 @@ import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
-import { AuthService } from '../../services/auth.service';
-import { FirestoreService } from '../../services/firestore.service';
-import { StorageService } from '../../services/storage.service';
+import { LocalAuthService } from '../../services/local-auth.service';
+import { SqliteService } from '../../services/sqlite.service';
+import { DeviceFileService } from '../../services/device-file.service';
 import { VaultFile } from '../../models/vault.models';
 
 @Component({
@@ -266,21 +266,30 @@ import { VaultFile } from '../../models/vault.models';
   `],
 })
 export class DashboardComponent implements OnInit {
-  auth = inject(AuthService);
-  private firestoreService = inject(FirestoreService);
-  storageService = inject(StorageService);
+  auth = inject(LocalAuthService);
+  private sqlite = inject(SqliteService);
+  storageService = inject(DeviceFileService);
 
   loading = signal(true);
-  recentFiles = signal<VaultFile[]>([]);
+  recentFiles = computed(() => this.sqlite.files().slice(0, 5));
 
   firstName = computed(() => {
-    const name = this.auth.vaultUser()?.fullName ?? this.auth.currentUser()?.displayName ?? 'User';
+    const name = this.auth.vaultUser()?.fullName ?? 'User';
     return name.split(' ')[0];
   });
 
-  private stats = computed(() =>
-    this.firestoreService.getStats(this.auth.currentUser()?.uid ?? ''),
-  );
+  private stats = computed(() => {
+    const files = this.sqlite.files();
+    const storageUsed = files.reduce((sum, f) => sum + f.fileSize, 0);
+    return {
+      totalFiles: files.length,
+      totalPhotos: files.filter((f) => f.fileType === 'photo').length,
+      totalDocuments: files.filter((f) => f.fileType === 'document').length,
+      totalPdfs: files.filter((f) => f.fileType === 'pdf').length,
+      storageUsed,
+      storageLimit: 5 * 1024 * 1024 * 1024,
+    };
+  });
 
   circumference = () => 2 * Math.PI * 42;
   storagePercent = computed(() => {
@@ -321,7 +330,7 @@ export class DashboardComponent implements OnInit {
   async ngOnInit() {
     const uid = this.auth.currentUser()?.uid;
     if (uid) {
-      this.recentFiles.set(await this.firestoreService.getRecentFiles(uid, 5));
+      await this.sqlite.syncUserState(uid);
     }
     this.loading.set(false);
   }

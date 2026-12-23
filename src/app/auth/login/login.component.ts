@@ -1,13 +1,13 @@
 import { Component, inject, signal, ViewEncapsulation } from '@angular/core';
 import { FormBuilder, Validators, ReactiveFormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { AuthService } from '../../services/auth.service';
+import { LocalAuthService } from '../../services/local-auth.service';
 
 @Component({
   selector: 'app-login',
@@ -55,7 +55,7 @@ import { AuthService } from '../../services/auth.service';
               formControlName="email"
               autocomplete="email"
               inputmode="email"
-              placeholder="you@example.com"
+              placeholder="you@gmail.com"
             />
             <mat-icon matPrefix>email</mat-icon>
             @if (form.controls.email.touched && form.controls.email.hasError('required')) {
@@ -107,28 +107,6 @@ import { AuthService } from '../../services/auth.service';
             }
           </button>
         </form>
-
-        <div class="divider"><span>or continue with</span></div>
-
-        <button
-          type="button"
-          class="google-btn"
-          (click)="onGoogleSignIn()"
-          [disabled]="loading() || googleLoading()"
-        >
-          @if (googleLoading()) {
-            <mat-spinner diameter="20"></mat-spinner>
-            <span>Signing in...</span>
-          } @else {
-            <img
-              src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
-              alt=""
-              width="20"
-              height="20"
-            />
-            <span>Continue with Google</span>
-          }
-        </button>
 
         <p class="auth-switch">
           Don't have an account?
@@ -449,7 +427,8 @@ import { AuthService } from '../../services/auth.service';
   `],
 })
 export class LoginComponent {
-  private readonly auth = inject(AuthService);
+  private readonly auth = inject(LocalAuthService);
+  private readonly router = inject(Router);
   private readonly snackBar = inject(MatSnackBar);
   private readonly fb = inject(FormBuilder);
 
@@ -478,6 +457,7 @@ export class LoginComponent {
     this.loading.set(true);
     try {
       await this.auth.login(email.trim(), password);
+      await this.router.navigate(['/dashboard']);
     } catch (error: unknown) {
       this.showError(error);
     } finally {
@@ -485,47 +465,11 @@ export class LoginComponent {
     }
   }
 
-  async onGoogleSignIn(): Promise<void> {
-    if (this.loading() || this.googleLoading()) return;
-
-    this.googleLoading.set(true);
-    try {
-      await this.auth.googleSignIn();
-    } catch (error: unknown) {
-      this.showError(error);
-    } finally {
-      this.googleLoading.set(false);
-    }
-  }
-
   private showError(error: unknown): void {
-    this.snackBar.open(this.getErrorMessage(error), 'Dismiss', { duration: 4500 });
-  }
-
-  private getErrorMessage(error: unknown): string {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code ?? '')
-        : '';
-
-    switch (code) {
-      case 'auth/invalid-credential':
-      case 'auth/user-not-found':
-      case 'auth/wrong-password':
-        return 'Invalid email or password';
-      case 'auth/too-many-requests':
-        return 'Too many attempts. Try again later.';
-      case 'auth/popup-closed-by-user':
-      case 'auth/cancelled-popup-request':
-        return 'Google sign-in was cancelled.';
-      case 'auth/popup-blocked':
-        return 'Popup was blocked by your browser. Please allow popups and try again.';
-      case 'auth/unauthorized-domain':
-        return `This domain (${window.location.hostname}) is not authorized in Firebase Console.`;
-      default:
-        return typeof error === 'object' && error !== null && 'message' in error
-          ? String((error as { message?: unknown }).message ?? 'An error occurred')
-          : 'An error occurred';
-    }
+    const msg =
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String((error as { message?: unknown }).message ?? 'An error occurred')
+        : 'An error occurred';
+    this.snackBar.open(msg, 'Dismiss', { duration: 4500 });
   }
 }

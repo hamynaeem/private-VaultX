@@ -8,7 +8,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { AuthService } from '../../services/auth.service';
+import { LocalAuthService } from '../../services/local-auth.service';
 
 @Component({
   selector: 'app-forgot-password',
@@ -37,8 +37,8 @@ import { AuthService } from '../../services/auth.service';
         </div>
 
         @if (!sent()) {
-          <h2>Reset Password</h2>
-          <p class="subtitle">Enter your email and we'll send a reset link</p>
+          <h2>Local Password Recovery</h2>
+          <p class="subtitle">VaultX stores accounts locally on this device (no cloud email reset).</p>
 
           <form [formGroup]="form" (ngSubmit)="onSubmit()" class="auth-form">
             <mat-form-field appearance="outline" class="full-width">
@@ -49,14 +49,14 @@ import { AuthService } from '../../services/auth.service';
 
             <button mat-raised-button type="submit" class="btn-gradient submit-btn" [disabled]="loading()">
               @if (loading()) { <mat-spinner diameter="20"></mat-spinner> }
-              @else { <mat-icon>send</mat-icon> Send Reset Link }
+              @else { <mat-icon>info</mat-icon> Check Local Recovery Options }
             </button>
           </form>
         } @else {
           <div class="success-state">
-            <div class="success-icon"><mat-icon>mark_email_read</mat-icon></div>
-            <h2>Email Sent!</h2>
-            <p>Check your inbox for the password reset link.</p>
+            <div class="success-icon"><mat-icon>lock_reset</mat-icon></div>
+            <h2>Local-Only Account</h2>
+            <p>Passwords are hashed locally on this device. If you cannot sign in, create a new local account and import your local backup file.</p>
           </div>
         }
 
@@ -93,7 +93,7 @@ import { AuthService } from '../../services/auth.service';
   `],
 })
 export class ForgotPasswordComponent {
-  private auth = inject(AuthService);
+  private auth = inject(LocalAuthService);
   private snackBar = inject(MatSnackBar);
   private fb = inject(FormBuilder);
 
@@ -105,10 +105,7 @@ export class ForgotPasswordComponent {
     if (this.form.invalid) return;
     this.loading.set(true);
     try {
-      await this.auth.forgotPassword(this.form.value.email!);
       this.sent.set(true);
-    } catch (e: any) {
-      this.snackBar.open(e?.message ?? 'Failed to send email', 'Dismiss', { duration: 4000 });
     } finally {
       this.loading.set(false);
     }
