@@ -27,27 +27,32 @@ export class LocalStorageService {
   private autoLockTimer: any = null;
 
   constructor() {
-    this.init();
+    void this.init();
   }
 
   private async init() {
-    // If a wrapped master key exists, remain locked until unlock(pin) is called.
-    const wrapped = await db.meta.get('wrappedMaster');
-    const raw = await db.meta.get('masterKey');
-    if (raw && raw.value) {
-      const rawBytes = base64ToUint8Array(String(raw.value));
-      this.masterCryptoKey = await crypto.subtle.importKey('raw', rawBytes as unknown as BufferSource, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
-      this.isLocked.set(false);
-      this.resetAutoLockTimer();
-    } else if (wrapped && wrapped.value) {
-      this.isLocked.set(true);
-    } else {
-      // first run: generate device master key and store it (wrapped is optional later)
-      const mk = crypto.getRandomValues(new Uint8Array(32));
-      await db.meta.put({ key: 'masterKey', value: uint8ArrayToBase64(mk) });
-      this.masterCryptoKey = await crypto.subtle.importKey('raw', mk as unknown as BufferSource, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
-      this.isLocked.set(false);
-      this.resetAutoLockTimer();
+    if (typeof indexedDB === 'undefined') return;
+    try {
+      // If a wrapped master key exists, remain locked until unlock(pin) is called.
+      const wrapped = await db.meta.get('wrappedMaster');
+      const raw = await db.meta.get('masterKey');
+      if (raw && raw.value) {
+        const rawBytes = base64ToUint8Array(String(raw.value));
+        this.masterCryptoKey = await crypto.subtle.importKey('raw', rawBytes as unknown as BufferSource, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+        this.isLocked.set(false);
+        this.resetAutoLockTimer();
+      } else if (wrapped && wrapped.value) {
+        this.isLocked.set(true);
+      } else {
+        // first run: generate device master key and store it (wrapped is optional later)
+        const mk = crypto.getRandomValues(new Uint8Array(32));
+        await db.meta.put({ key: 'masterKey', value: uint8ArrayToBase64(mk) });
+        this.masterCryptoKey = await crypto.subtle.importKey('raw', mk as unknown as BufferSource, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+        this.isLocked.set(false);
+        this.resetAutoLockTimer();
+      }
+    } catch (err) {
+      console.warn('LocalStorageService IndexedDB init skipped:', err);
     }
   }
 

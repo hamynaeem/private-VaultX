@@ -49,7 +49,7 @@ import { LocalAuthService } from '../../services/local-auth.service';
 
             <button mat-raised-button type="submit" class="btn-gradient submit-btn" [disabled]="loading()">
               @if (loading()) { <mat-spinner diameter="20"></mat-spinner> }
-              @else { <mat-icon>info</mat-icon> Check Local Recovery Options }
+              @else { <span style="display:inline-flex;align-items:center;gap:8px"><mat-icon>info</mat-icon> Check Local Recovery Options</span> }
             </button>
           </form>
         } @else {

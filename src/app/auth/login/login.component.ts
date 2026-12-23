@@ -55,7 +55,7 @@ import { LocalAuthService } from '../../services/local-auth.service';
               formControlName="email"
               autocomplete="email"
               inputmode="email"
-              placeholder="you@gmail.com"
+              placeholder="you@example.com"
             />
             <mat-icon matPrefix>email</mat-icon>
             @if (form.controls.email.touched && form.controls.email.hasError('required')) {
@@ -102,8 +102,10 @@ import { LocalAuthService } from '../../services/local-auth.service';
             @if (loading()) {
               <mat-spinner diameter="20"></mat-spinner>
             } @else {
-              <mat-icon>login</mat-icon>
-              <span>Sign In</span>
+              <span class="btn-content">
+                <mat-icon>login</mat-icon>
+                <span>Sign In</span>
+              </span>
             }
           </button>
         </form>
@@ -317,6 +319,13 @@ import { LocalAuthService } from '../../services/local-auth.service';
       justify-content: center;
       gap: 8px;
       transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+
+    .btn-content {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
     }
 
     .submit-btn:hover:not(:disabled) {

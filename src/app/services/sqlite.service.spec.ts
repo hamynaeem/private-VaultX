@@ -13,7 +13,16 @@ describe('SqliteService & Auth -> Dashboard flow', () => {
   let router: Router;
 
   beforeEach(() => {
-    localStorage.clear();
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, String(v)),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+      },
+    });
     TestBed.configureTestingModule({
       imports: [App],
       providers: [provideRouter(routes), provideNoopAnimations()],
@@ -72,5 +81,46 @@ describe('SqliteService & Auth -> Dashboard flow', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(router.url).toBe('/dashboard');
+  });
+
+  it('creates an account and navigates to /dashboard when the user clicks Create Account on /auth/register', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    await router.navigate(['/auth/register']);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const fullNameInput = host.querySelector('input[formControlName="fullName"]') as HTMLInputElement;
+    const emailInput = host.querySelector('input[formControlName="email"]') as HTMLInputElement;
+    const passwordInput = host.querySelector('input[formControlName="password"]') as HTMLInputElement;
+    const confirmInput = host.querySelector('input[formControlName="confirmPassword"]') as HTMLInputElement;
+    const submitBtn = host.querySelector('button[type="submit"]') as HTMLButtonElement;
+
+    expect(fullNameInput).toBeTruthy();
+    expect(submitBtn).toBeTruthy();
+
+    const setInput = (el: HTMLInputElement, value: string) => {
+      el.value = value;
+      el.dispatchEvent(new Event('input'));
+      el.dispatchEvent(new Event('blur'));
+    };
+
+    setInput(fullNameInput, 'Bob Builder');
+    setInput(emailInput, 'bob@example.com');
+    setInput(passwordInput, 'vaultpass1');
+    setInput(confirmInput, 'vaultpass1');
+    fixture.detectChanges();
+
+    submitBtn.click();
+    await vi.waitFor(() => {
+      expect(auth.isAuthenticated()).toBe(true);
+      expect(router.url).toBe('/dashboard');
+    }, { timeout: 4000 });
+
+    expect(auth.currentUser()?.email).toBe('bob@example.com');
+    expect(auth.currentUser()?.fullName).toBe('Bob Builder');
   });
 });

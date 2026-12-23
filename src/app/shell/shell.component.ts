@@ -152,6 +152,9 @@ interface NavItem {
               <button mat-menu-item routerLink="/security">
                 <mat-icon>security</mat-icon> Security
               </button>
+              <button mat-menu-item (click)="auth.startCreateAccount()">
+                <mat-icon>person_add</mat-icon> Create Account
+              </button>
               <mat-divider></mat-divider>
               <button mat-menu-item (click)="auth.logout()">
                 <mat-icon>logout</mat-icon> Sign Out

@@ -45,36 +45,25 @@ export class SqliteService {
     return `/${relativePath}`;
   }
 
-  private async tryInitFromWasmUrl(wasmUrl: string): Promise<SqlJsStatic | null> {
+  private isValidWasmBinary(bytes: Uint8Array): boolean {
+    return (
+      bytes.byteLength > 8 &&
+      bytes[0] === 0x00 &&
+      bytes[1] === 0x61 &&
+      bytes[2] === 0x73 &&
+      bytes[3] === 0x6d
+    );
+  }
+
+  private async tryFetchWasmBytes(wasmUrl: string): Promise<Uint8Array | null> {
     try {
       const response = await fetch(wasmUrl, { credentials: 'same-origin' });
       const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-
       if (!response.ok || contentType.includes('text/html')) {
         return null;
       }
-
-      if (
-        typeof WebAssembly.instantiateStreaming === 'function' &&
-        contentType.includes('application/wasm')
-      ) {
-        return await initSqlJs({
-          instantiateWasm: (imports, successCallback) => {
-            WebAssembly.instantiateStreaming(response, imports)
-              .then((result) => successCallback(result.instance, result.module))
-              .catch(async () => {
-                const retry = await fetch(wasmUrl, { credentials: 'same-origin' });
-                const bytes = await retry.arrayBuffer();
-                const result = await WebAssembly.instantiate(bytes, imports);
-                successCallback(result.instance, result.module);
-              });
-            return {};
-          },
-        });
-      }
-
-      const wasmBinary = await response.arrayBuffer();
-      return await initSqlJs({ wasmBinary });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return this.isValidWasmBinary(bytes) ? bytes : null;
     } catch {
       return null;
     }
@@ -89,27 +78,23 @@ export class SqliteService {
     }
 
     if (typeof window !== 'undefined' && typeof fetch === 'function') {
-      const localUrl = this.resolveWasmUrl('sql-wasm-browser.wasm');
-      const localSql = await this.tryInitFromWasmUrl(localUrl);
-      if (localSql) {
-        return localSql;
-      }
+      const candidateUrls = [
+        this.resolveWasmUrl('sql-wasm-browser.wasm'),
+        '/assets/sql-wasm/sql-wasm-browser.wasm',
+        'https://cdn.jsdelivr.net/npm/sql.js@1.17.0/dist/sql-wasm-browser.wasm',
+        'https://unpkg.com/sql.js@1.17.0/dist/sql-wasm-browser.wasm',
+      ];
 
-      // Fallback if the dev server wasn't restarted after asset changes or host stripped .wasm
-      const cdnUrl = 'https://cdn.jsdelivr.net/npm/sql.js@1.17.0/dist/sql-wasm-browser.wasm';
-      try {
-        const cdnResp = await fetch(cdnUrl);
-        if (cdnResp.ok) {
-          const wasmBinary = await cdnResp.arrayBuffer();
-          return await initSqlJs({ wasmBinary });
+      for (const url of candidateUrls) {
+        const bytes = await this.tryFetchWasmBytes(url);
+        if (bytes) {
+          return await initSqlJs({ wasmBinary: bytes });
         }
-      } catch {
-        // Ignore CDN error and throw descriptive message below
       }
     }
 
     throw new Error(
-      'Unable to load sql-wasm-browser.wasm from /assets/sql-wasm/. Restart `ng serve` so static WASM assets are served.',
+      'Unable to initialize SQLite WebAssembly engine. Please reload the page or restart `ng serve`.',
     );
   }
 
@@ -117,7 +102,16 @@ export class SqliteService {
     this.SQL = await this.loadSqlJs();
 
     const savedBytes = await this.loadFromIndexedDB();
-    this.db = savedBytes ? new this.SQL.Database(savedBytes) : new this.SQL.Database();
+    if (savedBytes && savedBytes.byteLength > 0) {
+      try {
+        this.db = new this.SQL.Database(savedBytes);
+      } catch (err) {
+        console.warn('Stored SQLite database could not be opened, creating a fresh instance:', err);
+        this.db = new this.SQL.Database();
+      }
+    } else {
+      this.db = new this.SQL.Database();
+    }
 
     this.initSchema();
     await this.persist();
@@ -383,56 +377,107 @@ export class SqliteService {
   private async persist(): Promise<void> {
     if (!this.db || this.transactionDepth > 0) return;
     const data = this.db.export();
-    if (typeof indexedDB === 'undefined') return;
-    await new Promise<void>((resolve, reject) => {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const idb = req.result;
-        if (!idb.objectStoreNames.contains(IDB_STORE)) {
-          idb.createObjectStore(IDB_STORE);
-        }
-      };
-      req.onsuccess = () => {
-        const idb = req.result;
-        const tx = idb.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).put(data, IDB_KEY);
-        tx.oncomplete = () => {
-          idb.close();
-          resolve();
+    if (typeof indexedDB === 'undefined') {
+      this.persistToLocalStorageFallback(data);
+      return;
+    }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const idb = req.result;
+          if (!idb.objectStoreNames.contains(IDB_STORE)) {
+            idb.createObjectStore(IDB_STORE);
+          }
         };
-        tx.onerror = () => {
-          idb.close();
-          reject(tx.error);
+        req.onsuccess = () => {
+          const idb = req.result;
+          const tx = idb.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(data, IDB_KEY);
+          tx.oncomplete = () => {
+            idb.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            idb.close();
+            reject(tx.error);
+          };
         };
-      };
-      req.onerror = () => reject(req.error);
-    });
+        req.onerror = () => reject(req.error);
+      });
+    } catch (err) {
+      console.warn('IndexedDB persistence unavailable, using localStorage fallback:', err);
+      this.persistToLocalStorageFallback(data);
+    }
+  }
+
+  private persistToLocalStorageFallback(data: Uint8Array): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < data.length; i += chunkSize) {
+        binary += String.fromCharCode(...Array.from(data.subarray(i, i + chunkSize)));
+      }
+      localStorage.setItem(IDB_KEY, btoa(binary));
+    } catch {
+      // Ignore quota or storage restrictions so in-memory DB continues working
+    }
+  }
+
+  private loadFromLocalStorageFallback(): Uint8Array | null {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const b64 = localStorage.getItem(IDB_KEY);
+      if (!b64) return null;
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    } catch {
+      return null;
+    }
   }
 
   private async loadFromIndexedDB(): Promise<Uint8Array | null> {
-    if (typeof indexedDB === 'undefined') return null;
-    return new Promise<Uint8Array | null>((resolve) => {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const idb = req.result;
-        if (!idb.objectStoreNames.contains(IDB_STORE)) {
-          idb.createObjectStore(IDB_STORE);
-        }
-      };
-      req.onsuccess = () => {
-        const idb = req.result;
-        const tx = idb.transaction(IDB_STORE, 'readonly');
-        const getReq = tx.objectStore(IDB_STORE).get(IDB_KEY);
-        getReq.onsuccess = () => {
-          idb.close();
-          resolve(getReq.result instanceof Uint8Array ? getReq.result : null);
+    if (typeof indexedDB === 'undefined') {
+      return this.loadFromLocalStorageFallback();
+    }
+    try {
+      const idbBytes = await new Promise<Uint8Array | null>((resolve) => {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const idb = req.result;
+          if (!idb.objectStoreNames.contains(IDB_STORE)) {
+            idb.createObjectStore(IDB_STORE);
+          }
         };
-        getReq.onerror = () => {
-          idb.close();
-          resolve(null);
+        req.onsuccess = () => {
+          const idb = req.result;
+          const tx = idb.transaction(IDB_STORE, 'readonly');
+          const getReq = tx.objectStore(IDB_STORE).get(IDB_KEY);
+          getReq.onsuccess = () => {
+            idb.close();
+            if (getReq.result instanceof Uint8Array) {
+              resolve(getReq.result);
+            } else if (getReq.result instanceof ArrayBuffer) {
+              resolve(new Uint8Array(getReq.result));
+            } else {
+              resolve(null);
+            }
+          };
+          getReq.onerror = () => {
+            idb.close();
+            resolve(null);
+          };
         };
-      };
-      req.onerror = () => resolve(null);
-    });
+        req.onerror = () => resolve(null);
+      });
+      return idbBytes ?? this.loadFromLocalStorageFallback();
+    } catch {
+      return this.loadFromLocalStorageFallback();
+    }
   }
 }

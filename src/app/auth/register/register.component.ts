@@ -2,11 +2,15 @@ import { Component, inject, signal, ViewEncapsulation } from '@angular/core';
 import {
   AbstractControl,
   FormBuilder,
+  FormControl,
+  FormGroupDirective,
+  NgForm,
   ReactiveFormsModule,
   ValidationErrors,
   Validators,
 } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
+import { ErrorStateMatcher } from '@angular/material/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
@@ -15,11 +19,34 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { LocalAuthService } from '../../services/local-auth.service';
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function trimmedRequiredValidator(control: AbstractControl): ValidationErrors | null {
+  const val = String(control.value ?? '').trim();
+  return val.length > 0 ? null : { required: true };
+}
+
+function trimmedEmailValidator(control: AbstractControl): ValidationErrors | null {
+  const val = String(control.value ?? '').trim();
+  if (!val) return null;
+  return EMAIL_REGEX.test(val) ? null : { email: true };
+}
+
 function passwordMatchValidator(group: AbstractControl): ValidationErrors | null {
   const password = group.get('password')?.value;
   const confirmPassword = group.get('confirmPassword')?.value;
   if (!password || !confirmPassword) return null;
   return password === confirmPassword ? null : { mismatch: true };
+}
+
+class ConfirmPasswordErrorStateMatcher implements ErrorStateMatcher {
+  isErrorState(control: FormControl | null, form: FormGroupDirective | NgForm | null): boolean {
+    const isSubmitted = Boolean(form && form.submitted);
+    const touchedOrSubmitted = Boolean(control && (control.touched || control.dirty || isSubmitted));
+    const hasControlError = Boolean(control && control.invalid);
+    const hasMismatch = Boolean(control?.parent?.hasError('mismatch'));
+    return touchedOrSubmitted && (hasControlError || hasMismatch);
+  }
 }
 
 @Component({
@@ -66,7 +93,7 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
               placeholder="John Doe"
             />
             <mat-icon matPrefix>person</mat-icon>
-            @if (form.controls.fullName.touched && form.controls.fullName.hasError('required')) {
+            @if (form.controls.fullName.hasError('required')) {
               <mat-error>Full name is required</mat-error>
             }
           </mat-form-field>
@@ -79,14 +106,12 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
               formControlName="email"
               autocomplete="email"
               inputmode="email"
-              placeholder="you@gmail.com"
+              placeholder="you@example.com"
             />
             <mat-icon matPrefix>email</mat-icon>
-            <mat-hint>Use Gmail, Outlook, or Proton Mail</mat-hint>
-            @if (form.controls.email.touched && form.controls.email.hasError('required')) {
+            @if (form.controls.email.hasError('required')) {
               <mat-error>Email is required</mat-error>
-            }
-            @if (form.controls.email.touched && form.controls.email.hasError('email')) {
+            } @else if (form.controls.email.hasError('email')) {
               <mat-error>Invalid email</mat-error>
             }
           </mat-form-field>
@@ -109,11 +134,10 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
             >
               <mat-icon>{{ showPass() ? 'visibility_off' : 'visibility' }}</mat-icon>
             </button>
-            @if (form.controls.password.touched && form.controls.password.hasError('required')) {
+            @if (form.controls.password.hasError('required')) {
               <mat-error>Password is required</mat-error>
-            }
-            @if (form.controls.password.touched && form.controls.password.hasError('minlength')) {
-              <mat-error>Password must be at least 8 characters</mat-error>
+            } @else if (form.controls.password.hasError('minlength')) {
+              <mat-error>Password must be at least 6 characters</mat-error>
             }
           </mat-form-field>
 
@@ -123,15 +147,13 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
               matInput
               [type]="showPass() ? 'text' : 'password'"
               formControlName="confirmPassword"
+              [errorStateMatcher]="confirmErrorMatcher"
               autocomplete="new-password"
             />
             <mat-icon matPrefix>lock_outline</mat-icon>
-            @if (
-              form.controls.confirmPassword.touched &&
-              form.controls.confirmPassword.hasError('required')
-            ) {
+            @if (form.controls.confirmPassword.hasError('required')) {
               <mat-error>Please confirm your password</mat-error>
-            } @else if (form.controls.confirmPassword.touched && form.hasError('mismatch')) {
+            } @else if (form.hasError('mismatch')) {
               <mat-error>Passwords do not match</mat-error>
             }
           </mat-form-field>
@@ -145,8 +167,10 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
             @if (loading()) {
               <mat-spinner diameter="20"></mat-spinner>
             } @else {
-              <mat-icon>person_add</mat-icon>
-              <span>Create Account</span>
+              <span class="btn-content">
+                <mat-icon>person_add</mat-icon>
+                <span>Create Account</span>
+              </span>
             }
           </button>
         </form>
@@ -220,6 +244,9 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
       display: flex; align-items: center; justify-content: center; gap: 8px;
       transition: transform 0.2s ease, box-shadow 0.2s ease;
     }
+    .btn-content {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    }
     .submit-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 24px rgba(99, 102, 241, 0.35); }
     .divider {
       display: flex; align-items: center; gap: 12px; margin: 16px 0;
@@ -256,11 +283,13 @@ export class RegisterComponent {
   private readonly snackBar = inject(MatSnackBar);
   private readonly fb = inject(FormBuilder);
 
+  readonly confirmErrorMatcher = new ConfirmPasswordErrorStateMatcher();
+
   readonly form = this.fb.nonNullable.group(
     {
-      fullName: ['', Validators.required],
-      email: ['', [Validators.required, Validators.email]],
-      password: ['', [Validators.required, Validators.minLength(8)]],
+      fullName: ['', trimmedRequiredValidator],
+      email: ['', [trimmedRequiredValidator, trimmedEmailValidator]],
+      password: ['', [Validators.required, Validators.minLength(6)]],
       confirmPassword: ['', Validators.required],
     },
     { validators: passwordMatchValidator },
@@ -278,6 +307,7 @@ export class RegisterComponent {
 
     if (this.form.invalid) {
       this.form.markAllAsTouched();
+      this.snackBar.open(this.getValidationMessage(), 'Dismiss', { duration: 4000 });
       return;
     }
 
@@ -285,13 +315,38 @@ export class RegisterComponent {
     this.loading.set(true);
     try {
       await this.auth.register(fullName.trim(), email.trim(), password);
-      this.snackBar.open('Local vault account created on this device.', 'OK', { duration: 4000 });
+      this.snackBar.open('Account created successfully!', 'OK', { duration: 4000 });
       await this.router.navigate(['/dashboard']);
     } catch (error: unknown) {
       this.showError(error);
     } finally {
       this.loading.set(false);
     }
+  }
+
+  private getValidationMessage(): string {
+    if (this.form.controls.fullName.invalid) {
+      return 'Please enter your full name.';
+    }
+    if (this.form.controls.email.hasError('required')) {
+      return 'Please enter your email address.';
+    }
+    if (this.form.controls.email.hasError('email')) {
+      return 'Please enter a valid email address.';
+    }
+    if (this.form.controls.password.hasError('required')) {
+      return 'Please enter a password.';
+    }
+    if (this.form.controls.password.hasError('minlength')) {
+      return 'Password must be at least 6 characters.';
+    }
+    if (this.form.controls.confirmPassword.hasError('required')) {
+      return 'Please confirm your password.';
+    }
+    if (this.form.hasError('mismatch')) {
+      return 'Passwords do not match.';
+    }
+    return 'Please complete all required fields.';
   }
 
   private showError(error: unknown): void {
