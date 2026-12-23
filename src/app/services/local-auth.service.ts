@@ -29,10 +29,7 @@ export class LocalAuthService {
     this.loading.set(true);
     this.restorePromise = (async () => {
       try {
-        if (this.restorePromise) {
-      await this.restorePromise;
-    }
-    await this.sqlite.init();
+        await this.sqlite.init();
         const savedUserId = localStorage.getItem(SESSION_KEY);
         if (savedUserId) {
           await this.sqlite.syncUserState(savedUserId);
